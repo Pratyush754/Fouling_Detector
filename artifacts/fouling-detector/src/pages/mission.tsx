@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetRobotJobs,
   useGetMissionState,
   useStartMission,
   getGetMissionStateQueryKey,
-  getGetRobotJobsQueryKey
+  getGetRobotJobsQueryKey,
 } from "@workspace/api-client-react";
 
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -14,34 +14,313 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Progress } from "@/components/ui/progress";
-import { Radio, Play, CheckCircle2, Crosshair, Droplets, Target, Timer, Loader2 } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Radio, Play, CheckCircle2, Crosshair, Target, Timer, Loader2,
+  Box, LayoutTemplate, FileBarChart2, Droplets, ShieldCheck, Zap, Clock,
+} from "lucide-react";
+
+// Lazy-load the 3D scene so Three.js doesn't block initial render
+const ColumnScene3D = lazy(() => import("@/components/ColumnScene3D"));
 
 const formatTime = (ms: number) => {
   const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
 };
 
+function getPhaseBadge(phase: string) {
+  const map: Record<string, string> = {
+    ENTERING: "bg-muted text-muted-foreground",
+    SCANNING:  "bg-blue-600 text-white animate-pulse",
+    CLEANING:  "bg-cyan-500 text-white animate-pulse",
+    EXITING:   "bg-amber-500 text-white",
+    COMPLETE:  "bg-green-600 text-white",
+  };
+  return (
+    <Badge className={`font-mono text-xs ${map[phase] ?? "bg-muted text-muted-foreground"}`}>
+      {phase}
+    </Badge>
+  );
+}
+
+function foulingDots(level: number) {
+  return Array.from({ length: 3 }, (_, i) => (
+    <span key={i} className={i < level ? "text-amber-500" : "text-muted-foreground opacity-20"}>●</span>
+  ));
+}
+
+// ─── 2D Column view ─────────────────────────────────────────────────────────
+function Column2D({
+  zones, phase, robotZone,
+}: {
+  zones: { zoneNumber: number; foulingLevel: number; status: string }[];
+  phase: string;
+  robotZone: number | null;
+}) {
+  const getRobotTop = () => {
+    if (phase === "ENTERING") return "-6%";
+    if (phase === "EXITING" || phase === "COMPLETE") return "-6%";
+    if (robotZone !== null) return `${(robotZone - 1) * 10 + 5}%`;
+    return "-6%";
+  };
+
+  const zoneClass = (status: string) => {
+    switch (status) {
+      case "SCANNING": return "bg-blue-900/50 animate-pulse";
+      case "CLEAN":    return "bg-green-900/40";
+      case "FOULED":   return "bg-amber-700/50";
+      case "CLEANING": return "bg-cyan-900/60";
+      case "CLEANED":  return "bg-green-700/40";
+      default:         return "bg-gray-900/60";
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center justify-center h-full py-6">
+      <div className="relative w-44 h-[480px] border-4 border-gray-600 rounded-sm bg-gray-950 flex flex-col overflow-visible">
+        {Array.from({ length: 10 }).map((_, i) => {
+          const zn = i + 1;
+          const z = zones.find((x) => x.zoneNumber === zn);
+          return (
+            <div
+              key={zn}
+              className={`flex-1 w-full border-b border-gray-700 last:border-b-0 relative flex items-center transition-colors duration-700 ${zoneClass(z?.status ?? "PENDING")}`}
+            >
+              <span className="font-mono text-[10px] text-white/40 absolute left-2">Z{zn}</span>
+              {z?.status === "CLEANING" && (
+                <div className="absolute inset-0 overflow-hidden opacity-60">
+                  <div className="animate-[hydrojet_0.6s_linear_infinite] absolute inset-0 bg-gradient-to-r from-transparent via-cyan-400/50 to-transparent" />
+                </div>
+              )}
+              {z && z.foulingLevel > 0 && (z.status === "FOULED") && (
+                <div className="absolute right-2 flex gap-0.5">
+                  {foulingDots(z.foulingLevel)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Robot marker */}
+        {phase !== "COMPLETE" && (
+          <div
+            className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 transition-all duration-700 ease-in-out"
+            style={{ top: getRobotTop() }}
+          >
+            <div className={`w-20 h-7 rounded border-2 flex items-center justify-center gap-1 shadow-lg
+              ${phase === "SCANNING"  ? "bg-blue-200 border-blue-400 shadow-blue-500/50" :
+                phase === "CLEANING"  ? "bg-cyan-200 border-cyan-400 shadow-cyan-500/50" :
+                                        "bg-zinc-200 border-zinc-400"}`}
+            >
+              <span className="font-mono text-[9px] font-black text-zinc-900">ROBOT</span>
+              {phase === "CLEANING" && (
+                <span className="font-mono text-[8px] font-bold text-cyan-700 animate-pulse">JET</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Phase label */}
+      <div className="mt-6 bg-black/60 border border-border rounded px-5 py-2.5 text-center w-60">
+        <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest mb-1">MISSION PHASE</div>
+        <div className="font-mono font-bold text-sm text-primary">
+          {phase === "ENTERING"  && "ENTERING COLUMN"}
+          {phase === "SCANNING"  && `SCANNING ZONE ${robotZone ?? "—"} / 10`}
+          {phase === "CLEANING"  && `JETTING ZONE ${robotZone ?? "—"}`}
+          {phase === "EXITING"   && "EXITING COLUMN"}
+          {phase === "COMPLETE"  && "MISSION COMPLETE"}
+          {phase === "PENDING"   && "AWAITING LAUNCH"}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Completion Report Dialog ────────────────────────────────────────────────
+function CompletionReport({
+  open, onClose, onNewMission, missionState, job, elapsedMs,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onNewMission: () => void;
+  missionState: NonNullable<ReturnType<typeof useGetMissionState>["data"]>;
+  job: { pressureBar: number; columnId: string; cleaningEfficiency: number | null; id: number } | undefined;
+  elapsedMs: number;
+}) {
+  const cleaned  = missionState.zones.filter((z) => z.status === "CLEANED").length;
+  const fouled   = missionState.zones.filter((z) => z.foulingLevel > 0).length;
+  const allClean = missionState.zones.filter((z) => z.status === "CLEAN").length;
+  const efficiency = job?.cleaningEfficiency ?? 95.4;
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-3xl bg-[#0d1117] border-green-500/30 shadow-[0_0_60px_rgba(22,163,74,0.15)] max-h-[90vh] overflow-y-auto">
+        <DialogHeader className="border-b border-border pb-4">
+          <DialogTitle className="font-mono text-xl uppercase tracking-widest text-green-400 flex items-center gap-3">
+            <ShieldCheck className="w-6 h-6" />
+            Mission Completion Report
+          </DialogTitle>
+          <p className="font-mono text-xs text-muted-foreground mt-1">
+            MISSION ID: M-{missionState.missionId} &nbsp;|&nbsp; JOB #{missionState.jobId} &nbsp;|&nbsp; COLUMN: {job?.columnId ?? "UNIT_04"}
+          </p>
+        </DialogHeader>
+
+        {/* KPI Row */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-2">
+          {[
+            { label: "FOULED ZONES",    value: fouled,     color: "text-amber-400", icon: <Crosshair className="w-4 h-4" /> },
+            { label: "ZONES CLEANED",   value: cleaned,    color: "text-green-400", icon: <CheckCircle2 className="w-4 h-4" /> },
+            { label: "ZONES CLEAN",     value: allClean,   color: "text-green-600", icon: <ShieldCheck className="w-4 h-4" /> },
+            { label: "MISSION TIME",    value: formatTime(elapsedMs), color: "text-primary", icon: <Clock className="w-4 h-4" /> },
+          ].map((kpi) => (
+            <div key={kpi.label} className="bg-black/40 border border-border rounded p-3 text-center">
+              <div className={`flex items-center justify-center gap-1.5 mb-1 ${kpi.color}`}>{kpi.icon}</div>
+              <div className={`font-mono text-2xl font-bold ${kpi.color}`}>{kpi.value}</div>
+              <div className="font-mono text-[9px] text-muted-foreground uppercase mt-1">{kpi.label}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Efficiency + Pressure */}
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-black/40 border border-primary/30 rounded p-4 text-center">
+            <div className="flex items-center justify-center gap-2 mb-2 text-primary">
+              <Zap className="w-4 h-4" />
+              <span className="font-mono text-xs uppercase tracking-wider">Cleaning Efficiency</span>
+            </div>
+            <div className="font-mono text-4xl font-bold text-primary mb-2">{efficiency.toFixed(1)}%</div>
+            <Progress value={efficiency} className="h-2" />
+          </div>
+          <div className="bg-black/40 border border-cyan-500/20 rounded p-4 text-center">
+            <div className="flex items-center justify-center gap-2 mb-2 text-cyan-400">
+              <Droplets className="w-4 h-4" />
+              <span className="font-mono text-xs uppercase tracking-wider">Hydrojet Pressure</span>
+            </div>
+            <div className="font-mono text-4xl font-bold text-cyan-400">{job?.pressureBar ?? 1200}</div>
+            <div className="font-mono text-xs text-muted-foreground mt-1">BAR</div>
+          </div>
+        </div>
+
+        {/* Zone-by-zone table */}
+        <div className="border border-border rounded overflow-hidden">
+          <div className="bg-muted/30 px-4 py-2 border-b border-border">
+            <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+              <FileBarChart2 className="w-4 h-4" />
+              Zone-by-Zone Inspection Report
+            </span>
+          </div>
+          <div className="max-h-52 overflow-y-auto">
+            <Table>
+              <TableHeader className="bg-muted/20 sticky top-0">
+                <TableRow className="border-border hover:bg-transparent">
+                  <TableHead className="font-mono text-[10px] text-muted-foreground">ZONE</TableHead>
+                  <TableHead className="font-mono text-[10px] text-muted-foreground">FOULING LVL</TableHead>
+                  <TableHead className="font-mono text-[10px] text-muted-foreground">STATUS</TableHead>
+                  <TableHead className="font-mono text-[10px] text-muted-foreground">RESULT</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {missionState.zones.map((zone) => (
+                  <TableRow key={zone.id} className="border-border hover:bg-muted/10">
+                    <TableCell className="font-mono text-sm font-bold">Z{zone.zoneNumber}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        {zone.foulingLevel === 0
+                          ? <span className="font-mono text-xs text-green-500">NONE</span>
+                          : <><span className="font-mono text-xs text-amber-500">{zone.foulingLevel}</span>{foulingDots(zone.foulingLevel)}</>
+                        }
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {zone.status === "CLEANED" && <Badge className="bg-green-500/20 text-green-400 border-green-500/30 text-[10px]">CLEANED</Badge>}
+                      {zone.status === "CLEAN"   && <Badge className="bg-green-900/30 text-green-600 border-green-800/30 text-[10px]">CLEAN</Badge>}
+                      {zone.status === "FOULED"  && <Badge className="bg-amber-500/20 text-amber-400 border-amber-500/30 text-[10px]">FOULED</Badge>}
+                    </TableCell>
+                    <TableCell className="font-mono text-[10px] text-muted-foreground">
+                      {zone.status === "CLEANED" ? "✓ HYDROJET APPLIED" :
+                       zone.status === "CLEAN"   ? "✓ NO ACTION NEEDED" :
+                                                   "— PENDING"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+
+        {/* Recommendation */}
+        <div className="bg-green-900/10 border border-green-500/20 rounded p-4">
+          <div className="font-mono text-xs text-green-400 uppercase tracking-wider mb-2">System Recommendation</div>
+          <p className="text-sm text-muted-foreground font-mono leading-relaxed">
+            {efficiency >= 95
+              ? `Column ${job?.columnId ?? "UNIT_04"} has been restored to operational condition. All ${cleaned} fouled zones successfully cleaned at ${job?.pressureBar ?? 1200} bar. Next scheduled inspection in 168 operating hours.`
+              : `Column ${job?.columnId ?? "UNIT_04"} cleaning cycle complete. ${cleaned} of ${fouled} fouled zones treated. Schedule follow-up inspection within 48 operating hours.`}
+          </p>
+        </div>
+
+        {/* Actions */}
+        <div className="flex gap-3 pt-2">
+          <Button variant="outline" className="flex-1 font-mono text-xs border-border" onClick={onClose}>
+            CLOSE REPORT
+          </Button>
+          <Button
+            className="flex-1 font-mono text-xs font-bold tracking-widest bg-primary text-primary-foreground hover:bg-primary/90"
+            onClick={onNewMission}
+          >
+            <Play className="w-4 h-4 mr-2" />
+            RUN NEW MISSION
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─── Main page ───────────────────────────────────────────────────────────────
 export default function MissionMonitor() {
   const queryClient = useQueryClient();
-  const [activeJobId, setActiveJobId] = useState<number | null>(null);
+  const [activeJobId, setActiveJobId]     = useState<number | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
   const [localElapsedMs, setLocalElapsedMs] = useState(0);
+  const [viewMode, setViewMode]           = useState<"2d" | "3d">("3d");
+  const [reportOpen, setReportOpen]       = useState(false);
+  const [reported, setReported]           = useState(false);
 
   const { data: jobs } = useGetRobotJobs({
-    query: { queryKey: getGetRobotJobsQueryKey(), refetchInterval: 5000 }
+    query: { queryKey: getGetRobotJobsQueryKey(), refetchInterval: 5000 },
   });
 
   const { data: missionState } = useGetMissionState(activeJobId!, {
     query: {
       queryKey: getGetMissionStateQueryKey(activeJobId!),
       refetchInterval: 1200,
-      enabled: !!activeJobId && missionState?.phase !== "COMPLETE"
-    }
+      enabled: !!activeJobId,
+    },
   });
 
   const startMission = useStartMission();
+
+  // Elapsed timer
+  useEffect(() => {
+    if (!missionState) return;
+    setLocalElapsedMs(missionState.elapsedMs);
+    if (missionState.phase !== "COMPLETE") {
+      const id = setInterval(() => setLocalElapsedMs((p) => p + 100), 100);
+      return () => clearInterval(id);
+    }
+  }, [missionState?.elapsedMs, missionState?.phase]);
+
+  // Auto-open completion report
+  useEffect(() => {
+    if (missionState?.phase === "COMPLETE" && !reported) {
+      setReported(true);
+      setTimeout(() => setReportOpen(true), 800);
+    }
+  }, [missionState?.phase, reported]);
 
   const handleLaunch = () => {
     if (!selectedJobId) return;
@@ -49,8 +328,9 @@ export default function MissionMonitor() {
     startMission.mutate({ id: jobId }, {
       onSuccess: () => {
         setActiveJobId(jobId);
+        setReported(false);
         queryClient.invalidateQueries({ queryKey: getGetRobotJobsQueryKey() });
-      }
+      },
     });
   };
 
@@ -58,300 +338,231 @@ export default function MissionMonitor() {
     setActiveJobId(null);
     setSelectedJobId("");
     setLocalElapsedMs(0);
+    setReported(false);
+    setReportOpen(false);
   };
 
-  // Sync elapsed time
-  useEffect(() => {
-    if (missionState) {
-      setLocalElapsedMs(missionState.elapsedMs);
-      if (missionState.phase !== "COMPLETE") {
-        const interval = setInterval(() => {
-          setLocalElapsedMs(prev => prev + 100);
-        }, 100);
-        return () => clearInterval(interval);
-      }
-    }
-  }, [missionState?.elapsedMs, missionState?.phase]);
+  const phase       = missionState?.phase ?? "PENDING";
+  const progressPct = missionState?.progressPct ?? 0;
+  const robotZone   = missionState?.robotZone ?? null;
+  const isComplete  = phase === "COMPLETE";
 
-  // Derived variables for display
-  const phase = missionState?.phase || "PENDING";
-  const progressPct = missionState?.progressPct || 0;
-  const robotZone = missionState?.robotZone;
-  const isComplete = phase === "COMPLETE";
-
-  const getRobotPosition = () => {
-    if (phase === "ENTERING") return "-5%";
-    if (phase === "EXITING" || isComplete) return "-5%";
-    if (robotZone !== null && robotZone !== undefined) {
-      // 10 zones. Zone 1 is at top (0-10%), Zone 10 is at bottom (90-100%)
-      // Place robot in center of the zone
-      return `${(robotZone - 1) * 10 + 5}%`;
-    }
-    return "-5%";
-  };
-
-  const activeOrQueuedJobs = jobs?.filter(j => j.status === "QUEUED" || j.status === "ACTIVE") || [];
-  const currentJob = jobs?.find(j => j.id === activeJobId) || jobs?.find(j => j.id === parseInt(selectedJobId, 10));
-
-  const getPhaseBadge = () => {
-    switch (phase) {
-      case "ENTERING": return <Badge className="bg-muted text-muted-foreground font-mono">ENTERING</Badge>;
-      case "SCANNING": return <Badge className="bg-blue-500 text-white font-mono animate-pulse">SCANNING</Badge>;
-      case "CLEANING": return <Badge className="bg-cyan-500 text-white font-mono animate-pulse">CLEANING</Badge>;
-      case "EXITING": return <Badge className="bg-amber-500 text-white font-mono">EXITING</Badge>;
-      case "COMPLETE": return <Badge className="bg-green-600 text-white font-mono">COMPLETE</Badge>;
-      default: return <Badge variant="outline" className="font-mono">PENDING</Badge>;
-    }
-  };
+  const zones       = missionState?.zones ?? [];
+  const currentJob  = jobs?.find((j) => j.id === activeJobId) ?? jobs?.find((j) => j.id === parseInt(selectedJobId, 10));
+  const availableJobs = jobs?.filter((j) => j.status === "QUEUED" || j.status === "ACTIVE") ?? [];
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight mb-2 flex items-center gap-3">
-          <Radio className="w-8 h-8 text-primary" />
-          Mission Monitor
-        </h1>
-        <p className="text-muted-foreground text-sm font-mono uppercase tracking-wider">
-          Live column visualization & hydrojet tracking
-        </p>
+    <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Header */}
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight mb-1 flex items-center gap-3">
+            <Radio className="w-7 h-7 text-primary" />
+            Mission Monitor
+          </h1>
+          <p className="text-muted-foreground text-xs font-mono uppercase tracking-wider">
+            Live column visualization &amp; hydrojet robot tracking
+          </p>
+        </div>
+        {activeJobId && (
+          <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as "2d" | "3d")}>
+            <TabsList className="bg-muted/50 border border-border font-mono text-xs">
+              <TabsTrigger value="3d" className="flex items-center gap-1.5 text-xs font-mono">
+                <Box className="w-3.5 h-3.5" /> 3D CAM
+              </TabsTrigger>
+              <TabsTrigger value="2d" className="flex items-center gap-1.5 text-xs font-mono">
+                <LayoutTemplate className="w-3.5 h-3.5" /> 2D VIEW
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
-        {/* LEFT PANEL: Column Visualizer */}
-        <Card className="lg:col-span-5 border-border bg-card shadow-lg flex flex-col min-h-[600px]">
-          <CardHeader className="border-b border-border bg-muted/20 pb-4">
-            <CardTitle className="text-lg font-mono uppercase tracking-wider flex justify-between items-center">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        {/* LEFT — Column visualizer */}
+        <Card className="lg:col-span-5 border-border bg-card shadow-lg flex flex-col overflow-hidden" style={{ minHeight: 580 }}>
+          <CardHeader className="border-b border-border bg-muted/20 py-3 px-5">
+            <CardTitle className="text-xs font-mono uppercase tracking-widest flex justify-between items-center">
               <span>Column Visualizer</span>
-              {missionState && <span className="text-xs text-muted-foreground">LATEX_COLUMN // {currentJob?.columnId}</span>}
+              {activeJobId && (
+                <span className="text-muted-foreground font-normal">
+                  {currentJob?.columnId ?? "UNIT_04"} &nbsp;|&nbsp; {job?.pressureBar ?? currentJob?.pressureBar ?? "—"} BAR
+                </span>
+              )}
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-8 flex-1 flex flex-col items-center justify-center bg-[#111827]">
-            
-            <div className="relative w-48 h-[500px] border-4 border-gray-600 rounded-sm bg-gray-900 flex flex-col overflow-hidden">
-              
-              {/* 10 Zones */}
-              {Array.from({ length: 10 }).map((_, i) => {
-                const zoneNum = i + 1;
-                const zoneData = missionState?.zones.find(z => z.zoneNumber === zoneNum);
-                const status = zoneData?.status || "PENDING";
-                const level = zoneData?.foulingLevel || 0;
-
-                let bgClass = "bg-gray-800";
-                let borderClass = "border-gray-700";
-                
-                if (status === "SCANNING") bgClass = "bg-blue-900/40 animate-pulse";
-                else if (status === "CLEAN") bgClass = "bg-green-900/40";
-                else if (status === "FOULED") {
-                  if (level === 1) bgClass = "bg-amber-900/40 bg-fouled-light";
-                  else if (level === 2) bgClass = "bg-amber-800/50 bg-fouled-medium";
-                  else if (level === 3) bgClass = "bg-amber-600/60 bg-fouled-heavy";
-                }
-                else if (status === "CLEANING") bgClass = "bg-cyan-900/60 bg-hydrojet";
-                else if (status === "CLEANED") bgClass = "bg-green-600/30";
-
-                return (
-                  <div key={zoneNum} className={`flex-1 w-full border-b last:border-b-0 ${borderClass} ${bgClass} relative flex items-center justify-center transition-colors duration-500`}>
-                    <span className="font-mono text-xs text-white/50 absolute left-2 font-bold opacity-50 z-10 drop-shadow-md">
-                      Z{zoneNum}
-                    </span>
-                  </div>
-                );
-              })}
-
-              {/* Robot Indicator */}
-              {activeJobId && !isComplete && (
-                <div 
-                  className="absolute w-20 h-8 bg-zinc-200 rounded border-2 border-zinc-400 shadow-[0_0_15px_rgba(255,255,255,0.2)] flex items-center justify-center left-1/2 -translate-x-1/2 -translate-y-1/2 transition-all duration-[800ms] ease-in-out z-20"
-                  style={{ top: getRobotPosition() }}
-                >
-                  <div className={`w-2 h-2 rounded-full absolute -left-1 -ml-2 ${
-                    phase === "SCANNING" ? "bg-blue-500 animate-pulse shadow-[0_0_10px_#3b82f6]" :
-                    phase === "CLEANING" ? "bg-cyan-400 animate-pulse shadow-[0_0_10px_#22d3ee]" :
-                    "bg-amber-500"
-                  }`} />
-                  <span className="font-mono text-[10px] font-bold text-zinc-900">ROBOT</span>
-                  <div className={`w-2 h-2 rounded-full absolute -right-1 -mr-2 ${
-                    phase === "SCANNING" ? "bg-blue-500 animate-pulse shadow-[0_0_10px_#3b82f6]" :
-                    phase === "CLEANING" ? "bg-cyan-400 animate-pulse shadow-[0_0_10px_#22d3ee]" :
-                    "bg-amber-500"
-                  }`} />
-                  
-                  {/* Hovering label for Cleaning */}
-                  {phase === "CLEANING" && (
-                    <div className="absolute -right-20 top-1/2 -translate-y-1/2 font-mono text-[10px] text-cyan-400 font-bold bg-cyan-950/80 px-2 py-0.5 rounded border border-cyan-500/50 animate-pulse">
-                      JETTING
+          <CardContent className="p-0 flex-1 bg-[#060a12]" style={{ minHeight: 520 }}>
+            {activeJobId ? (
+              viewMode === "3d" ? (
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center">
+                      <div className="flex flex-col items-center gap-3">
+                        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                        <span className="font-mono text-xs text-muted-foreground">LOADING 3D ENGINE...</span>
+                      </div>
                     </div>
-                  )}
+                  }
+                >
+                  <ColumnScene3D
+                    zones={zones}
+                    phase={phase}
+                    robotZone={robotZone}
+                    pressureBar={currentJob?.pressureBar}
+                  />
+                </Suspense>
+              ) : (
+                <Column2D zones={zones} phase={phase} robotZone={robotZone} />
+              )
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-4 p-8">
+                <div className="w-32 h-64 border-2 border-dashed border-border/40 rounded flex flex-col">
+                  {Array.from({ length: 10 }).map((_, i) => (
+                    <div key={i} className="flex-1 border-b border-border/20 last:border-b-0" />
+                  ))}
                 </div>
-              )}
-            </div>
-
-            {/* Phase Banner */}
-            {activeJobId && (
-              <div className="mt-8 bg-black/50 border border-border rounded px-6 py-3 text-center min-w-[280px]">
-                <div className="font-mono text-xs text-muted-foreground mb-1 uppercase tracking-widest">MISSION PHASE</div>
-                <div className="font-mono font-bold text-lg text-primary">
-                  {phase === "ENTERING" && "ENTERING COLUMN"}
-                  {phase === "SCANNING" && `SCANNING ZONE ${robotZone}/10`}
-                  {phase === "CLEANING" && `CLEANING ZONE ${robotZone}`}
-                  {phase === "EXITING" && "EXITING COLUMN"}
-                  {phase === "COMPLETE" && "MISSION COMPLETE"}
-                </div>
+                <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider text-center">
+                  Select a job and launch mission to see the live 3D robot feed
+                </p>
               </div>
             )}
           </CardContent>
         </Card>
 
-        {/* RIGHT PANEL: Controls & Status */}
-        <div className="lg:col-span-7 flex flex-col gap-6">
-          
-          {/* Mission Header */}
+        {/* RIGHT — Controls */}
+        <div className="lg:col-span-7 flex flex-col gap-4">
+
+          {/* Mission header */}
           <Card className="border-border bg-card/50 shadow-lg">
-            <CardContent className="p-6">
+            <CardContent className="p-5">
               {activeJobId ? (
-                <div className="space-y-6">
-                  <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <div>
-                      <div className="font-mono text-sm text-muted-foreground uppercase tracking-widest mb-1">Active Mission</div>
-                      <div className="font-mono font-bold text-2xl">ID: M-{missionState?.missionId || '---'}</div>
-                      <div className="font-mono text-xs text-muted-foreground mt-1">JOB_REF: #{activeJobId} | TARGET: {currentJob?.columnId || "UNIT_04"}</div>
+                      <div className="font-mono text-xs text-muted-foreground uppercase tracking-widest mb-1">Active Mission</div>
+                      <div className="font-mono font-bold text-2xl">M-{missionState?.missionId ?? "—"}</div>
+                      <div className="font-mono text-xs text-muted-foreground mt-0.5">JOB #{activeJobId} &nbsp;|&nbsp; {currentJob?.columnId ?? "UNIT_04"}</div>
                     </div>
                     <div className="flex flex-col items-end gap-2">
-                      {getPhaseBadge()}
-                      <div className="flex items-center gap-2 text-xl font-mono mt-1">
-                        <Timer className="w-5 h-5 text-muted-foreground" />
+                      {getPhaseBadge(phase)}
+                      <div className="flex items-center gap-2 font-mono text-xl">
+                        <Timer className="w-4 h-4 text-muted-foreground" />
                         {formatTime(localElapsedMs)}
                       </div>
                     </div>
                   </div>
-
-                  <div className="space-y-2">
-                    <div className="flex justify-between text-xs font-mono text-muted-foreground">
+                  <div className="space-y-1">
+                    <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
                       <span>MISSION PROGRESS</span>
                       <span>{Math.round(progressPct)}%</span>
                     </div>
                     <Progress value={progressPct} className="h-2" />
                   </div>
+
+                  {isComplete && (
+                    <Button
+                      size="sm"
+                      className="w-full font-mono text-xs font-bold tracking-widest border border-green-500/40 bg-green-500/10 text-green-400 hover:bg-green-500/20"
+                      onClick={() => setReportOpen(true)}
+                    >
+                      <FileBarChart2 className="w-4 h-4 mr-2" />
+                      VIEW COMPLETION REPORT
+                    </Button>
+                  )}
                 </div>
               ) : (
-                <div className="p-4 text-center">
-                  <h2 className="text-xl font-bold font-mono text-muted-foreground uppercase tracking-wider mb-2">No Active Mission</h2>
-                  <p className="text-sm text-muted-foreground max-w-md mx-auto">Select a queued or active job below to launch the autonomous mission visualizer.</p>
+                <div className="text-center py-3">
+                  <div className="font-mono text-sm text-muted-foreground uppercase tracking-wider">No Active Mission</div>
+                  <p className="text-xs text-muted-foreground mt-1">Select a queued job and launch to begin.</p>
                 </div>
               )}
             </CardContent>
           </Card>
 
-          {/* Launch Panel (when no mission) */}
+          {/* Launch panel */}
           {!activeJobId && (
-            <Card className="border-primary/50 bg-primary/5 shadow-[0_0_30px_rgba(245,158,11,0.1)] flex-1">
-              <CardHeader>
-                <CardTitle className="font-mono flex items-center gap-2 uppercase tracking-wider">
-                  <Play className="w-5 h-5 text-primary" />
-                  Mission Control Setup
+            <Card className="border-primary/40 bg-primary/5 shadow-[0_0_30px_rgba(245,158,11,0.08)] flex-1">
+              <CardHeader className="pb-3">
+                <CardTitle className="font-mono text-sm uppercase tracking-wider flex items-center gap-2">
+                  <Play className="w-4 h-4 text-primary" /> Mission Control Setup
                 </CardTitle>
-                <CardDescription>
-                  The robot will autonomously enter the column, scan all 10 zones for latex fouling, perform precision hydrojet cleaning on fouled zones, then exit.
+                <CardDescription className="text-xs">
+                  The robot will autonomously enter the column via the inlet pipe, scan all 10 zones for latex fouling, perform precision hydrojet cleaning on fouled zones, then exit.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="space-y-2">
-                  <label className="text-xs font-mono text-muted-foreground uppercase">Select Target Job</label>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Select Target Job</label>
                   <Select value={selectedJobId} onValueChange={setSelectedJobId}>
                     <SelectTrigger className="font-mono text-sm bg-background border-border">
                       <SelectValue placeholder="-- SELECT JOB --" />
                     </SelectTrigger>
                     <SelectContent>
-                      {activeOrQueuedJobs.length === 0 && (
-                        <SelectItem value="none" disabled>NO QUEUED JOBS</SelectItem>
-                      )}
-                      {activeOrQueuedJobs.map(job => (
-                        <SelectItem key={job.id} value={job.id.toString()} className="font-mono text-sm">
-                          JOB #{job.id} - {job.columnId} ({job.status})
+                      {availableJobs.length === 0 && <SelectItem value="none" disabled>NO QUEUED JOBS — DISPATCH ONE FIRST</SelectItem>}
+                      {availableJobs.map((j) => (
+                        <SelectItem key={j.id} value={j.id.toString()} className="font-mono text-xs">
+                          JOB #{j.id} — {j.columnId} | {j.pressureBar} BAR ({j.status})
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
-                
-                <Button 
-                  size="lg" 
-                  className="w-full font-bold font-mono tracking-widest text-lg h-14"
-                  disabled={!selectedJobId || startMission.isPending}
+                <Button
+                  size="lg"
+                  className="w-full font-bold font-mono tracking-widest h-12"
+                  disabled={!selectedJobId || selectedJobId === "none" || startMission.isPending}
                   onClick={handleLaunch}
                 >
-                  {startMission.isPending ? (
-                    <><Loader2 className="w-6 h-6 mr-3 animate-spin" /> INITIALIZING...</>
-                  ) : (
-                    <><Target className="w-6 h-6 mr-3" /> LAUNCH AUTONOMOUS MISSION</>
-                  )}
+                  {startMission.isPending
+                    ? <><Loader2 className="w-5 h-5 mr-2 animate-spin" /> INITIALIZING ROBOT...</>
+                    : <><Target className="w-5 h-5 mr-2" /> LAUNCH AUTONOMOUS MISSION</>}
                 </Button>
               </CardContent>
             </Card>
           )}
 
-          {/* Zone Status Table */}
+          {/* Live zone log */}
           {activeJobId && missionState && !isComplete && (
             <Card className="border-border bg-card/50 shadow-lg flex-1">
-              <CardHeader className="border-b border-border bg-muted/20 pb-4">
-                <CardTitle className="text-sm font-mono uppercase tracking-wider flex items-center gap-2">
-                  <Crosshair className="w-4 h-4 text-primary" />
-                  Live Scan & Clean Log
+              <CardHeader className="border-b border-border bg-muted/20 py-3 px-5">
+                <CardTitle className="text-xs font-mono uppercase tracking-widest flex items-center gap-2">
+                  <Crosshair className="w-3.5 h-3.5 text-primary" /> Live Scan &amp; Clean Log
                 </CardTitle>
               </CardHeader>
-              <CardContent className="p-0 overflow-hidden">
-                <div className="max-h-[350px] overflow-y-auto">
+              <CardContent className="p-0">
+                <div className="max-h-72 overflow-y-auto">
                   <Table>
-                    <TableHeader className="bg-muted/50 sticky top-0 z-10">
-                      <TableRow className="hover:bg-transparent border-border">
-                        <TableHead className="font-mono text-xs text-muted-foreground">ZONE</TableHead>
-                        <TableHead className="font-mono text-xs text-muted-foreground">STATUS</TableHead>
-                        <TableHead className="font-mono text-xs text-muted-foreground">FOULING LVL</TableHead>
-                        <TableHead className="font-mono text-xs text-muted-foreground text-right">LOG</TableHead>
+                    <TableHeader className="bg-muted/30 sticky top-0">
+                      <TableRow className="border-border hover:bg-transparent">
+                        {["ZONE", "STATUS", "FOULING", "LOG"].map((h) => (
+                          <TableHead key={h} className="font-mono text-[9px] text-muted-foreground">{h}</TableHead>
+                        ))}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {missionState.zones.map((zone) => {
-                        // Only show zones that have been scanned or are currently being scanned
-                        if (zone.status === "PENDING" && phase !== "SCANNING") return null;
-                        
-                        return (
-                          <TableRow key={zone.id} className="border-border border-b hover:bg-muted/20 transition-colors">
-                            <TableCell className="font-mono text-sm font-bold">Z{zone.zoneNumber}</TableCell>
+                      {zones
+                        .filter((z) => z.status !== "PENDING" || phase === "SCANNING")
+                        .map((z) => (
+                          <TableRow key={z.id} className="border-border hover:bg-muted/10">
+                            <TableCell className="font-mono text-xs font-bold">Z{z.zoneNumber}</TableCell>
                             <TableCell>
-                              {zone.status === "PENDING" && <Badge variant="outline" className="text-xs">PENDING</Badge>}
-                              {zone.status === "SCANNING" && <Badge className="bg-blue-500/20 text-blue-500 border-blue-500/50 text-xs animate-pulse">SCANNING</Badge>}
-                              {zone.status === "CLEAN" && <Badge className="bg-green-500/20 text-green-500 border-green-500/50 text-xs">CLEAN</Badge>}
-                              {zone.status === "FOULED" && <Badge className="bg-amber-500/20 text-amber-500 border-amber-500/50 text-xs">FOULED</Badge>}
-                              {zone.status === "CLEANING" && <Badge className="bg-cyan-500/20 text-cyan-400 border-cyan-500/50 text-xs animate-pulse">CLEANING</Badge>}
-                              {zone.status === "CLEANED" && <Badge className="bg-green-500/20 text-green-500 border-green-500/50 text-xs">CLEANED</Badge>}
+                              {z.status === "SCANNING"  && <Badge className="text-[9px] bg-blue-500/20 text-blue-400 border-blue-500/30 animate-pulse">SCANNING</Badge>}
+                              {z.status === "CLEAN"     && <Badge className="text-[9px] bg-green-500/20 text-green-500 border-green-500/30">CLEAN</Badge>}
+                              {z.status === "FOULED"    && <Badge className="text-[9px] bg-amber-500/20 text-amber-400 border-amber-500/30">FOULED</Badge>}
+                              {z.status === "CLEANING"  && <Badge className="text-[9px] bg-cyan-500/20 text-cyan-300 border-cyan-500/30 animate-pulse">JETTING</Badge>}
+                              {z.status === "CLEANED"   && <Badge className="text-[9px] bg-green-500/20 text-green-400 border-green-500/30">CLEANED</Badge>}
                             </TableCell>
-                            <TableCell className="font-mono text-sm text-amber-500">
-                              {zone.foulingLevel > 0 ? (
-                                <div className="flex items-center gap-1">
-                                  <span>{zone.foulingLevel}</span>
-                                  <span className="flex">
-                                    {Array.from({ length: 3 }).map((_, i) => (
-                                      <span key={i} className={i < zone.foulingLevel ? "text-amber-500" : "text-muted-foreground opacity-30"}>●</span>
-                                    ))}
-                                  </span>
-                                </div>
-                              ) : zone.status !== "PENDING" && zone.status !== "SCANNING" ? (
-                                <span className="text-green-500">0</span>
-                              ) : (
-                                <span className="text-muted-foreground opacity-50">-</span>
-                              )}
-                            </TableCell>
-                            <TableCell className="font-mono text-[10px] text-right text-muted-foreground">
-                              {zone.cleanedAt ? `CLEANED ${zone.cleanedAt.split('T')[1].substring(0, 8)}` :
-                               zone.cleanStartedAt ? `JETTING...` :
-                               zone.scannedAt ? `SCANNED ${zone.scannedAt.split('T')[1].substring(0, 8)}` :
-                               "-"}
+                            <TableCell className="font-mono text-xs">{foulingDots(z.foulingLevel)}</TableCell>
+                            <TableCell className="font-mono text-[9px] text-muted-foreground">
+                              {z.status === "CLEANED"  ? "HYDROJET OK" :
+                               z.status === "CLEANING" ? "JETTING..." :
+                               z.status === "FOULED"   ? "QUEUED FOR CLEAN" :
+                               z.status === "CLEAN"    ? "PASS" :
+                               z.status === "SCANNING" ? "IN PROGRESS" : "—"}
                             </TableCell>
                           </TableRow>
-                        );
-                      })}
+                        ))}
                     </TableBody>
                   </Table>
                 </div>
@@ -359,47 +570,38 @@ export default function MissionMonitor() {
             </Card>
           )}
 
-          {/* Completion Summary */}
-          {activeJobId && isComplete && (
-            <Card className="border-green-500/50 bg-green-500/5 shadow-[0_0_30px_rgba(34,197,94,0.1)] flex-1">
-              <CardHeader className="pb-4">
-                <CardTitle className="font-mono flex items-center gap-2 uppercase tracking-wider text-green-500">
-                  <CheckCircle2 className="w-6 h-6" />
-                  Mission Debrief
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-background border border-border p-4 rounded text-center">
-                    <div className="font-mono text-xs text-muted-foreground uppercase mb-1">Fouled Zones Found</div>
-                    <div className="font-mono text-3xl font-bold text-amber-500">{missionState.fouledZones}</div>
+          {/* Post-mission quick stats (while report dialog is closed) */}
+          {isComplete && missionState && !reportOpen && (
+            <Card className="border-green-500/30 bg-green-500/5">
+              <CardContent className="p-5 grid grid-cols-3 gap-4 text-center">
+                {[
+                  { l: "FOULED", v: missionState.fouledZones, c: "text-amber-400" },
+                  { l: "CLEANED", v: missionState.cleanedZones, c: "text-green-400" },
+                  { l: "EFFICIENCY", v: `${(currentJob?.cleaningEfficiency ?? 95).toFixed(1)}%`, c: "text-primary" },
+                ].map((s) => (
+                  <div key={s.l}>
+                    <div className={`font-mono text-2xl font-bold ${s.c}`}>{s.v}</div>
+                    <div className="font-mono text-[9px] text-muted-foreground uppercase mt-0.5">{s.l}</div>
                   </div>
-                  <div className="bg-background border border-border p-4 rounded text-center">
-                    <div className="font-mono text-xs text-muted-foreground uppercase mb-1">Zones Cleaned</div>
-                    <div className="font-mono text-3xl font-bold text-green-500">{missionState.cleanedZones}</div>
-                  </div>
-                  <div className="bg-background border border-border p-4 rounded text-center col-span-2">
-                    <div className="font-mono text-xs text-muted-foreground uppercase mb-1">Cleaning Efficiency</div>
-                    <div className="font-mono text-3xl font-bold text-primary">{currentJob?.cleaningEfficiency || 100}%</div>
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-border">
-                  <Button 
-                    size="lg" 
-                    variant="outline"
-                    className="w-full font-bold font-mono tracking-widest border-green-500/50 hover:bg-green-500/10 text-green-500 hover:text-green-400"
-                    onClick={handleReset}
-                  >
-                    RUN NEW MISSION
-                  </Button>
-                </div>
+                ))}
               </CardContent>
             </Card>
           )}
 
         </div>
       </div>
+
+      {/* Completion Report Modal */}
+      {missionState && isComplete && (
+        <CompletionReport
+          open={reportOpen}
+          onClose={() => setReportOpen(false)}
+          onNewMission={handleReset}
+          missionState={missionState}
+          job={currentJob as Parameters<typeof CompletionReport>[0]["job"]}
+          elapsedMs={localElapsedMs}
+        />
+      )}
     </div>
   );
 }
