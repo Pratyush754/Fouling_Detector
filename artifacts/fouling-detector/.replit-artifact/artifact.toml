@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Fouling Detector"
+version = "1.0.0"
+id = "artifacts/fouling-detector"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19723
+
+[services.development]
+run = "pnpm --filter @workspace/fouling-detector run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/fouling-detector", "run", "build" ]
+publicDir = "artifacts/fouling-detector/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19723"
+BASE_PATH = "/"

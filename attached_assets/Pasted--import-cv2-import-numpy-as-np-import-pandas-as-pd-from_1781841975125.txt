@@ -1,0 +1,324 @@
+# import cv2
+# import numpy as np
+# import pandas as pd
+# from datetime import datetime
+
+# # =====================================
+# # INPUT IMAGE
+# # =====================================
+
+# IMAGE_PATH = "column.jpg"
+
+# # =====================================
+# # LOAD IMAGE
+# # =====================================
+
+# img = cv2.imread(IMAGE_PATH)
+
+# if img is None:
+#     raise Exception("Image Not Found")
+
+# # =====================================
+# # IMAGE PREPROCESSING
+# # =====================================
+
+# gray = cv2.cvtColor(
+#     img,
+#     cv2.COLOR_BGR2GRAY
+# )
+
+# blur = cv2.GaussianBlur(
+#     gray,
+#     (5,5),
+#     0
+# )
+
+# # =====================================
+# # FOULING DETECTION
+# # =====================================
+
+# _, thresh = cv2.threshold(
+#     blur,
+#     120,
+#     255,
+#     cv2.THRESH_BINARY_INV
+# )
+
+# # =====================================
+# # AREA CALCULATION
+# # =====================================
+
+# deposit_pixels = np.sum(
+#     thresh > 0
+# )
+
+# total_pixels = (
+#     thresh.shape[0] *
+#     thresh.shape[1]
+# )
+
+# fouling_percentage = (
+#     deposit_pixels /
+#     total_pixels
+# ) * 100
+
+# # =====================================
+# # SEVERITY
+# # =====================================
+
+# if fouling_percentage > 60:
+
+#     severity = "HIGH"
+
+#     hydro_pressure = 1500
+
+# elif fouling_percentage > 30:
+
+#     severity = "MEDIUM"
+
+#     hydro_pressure = 1200
+
+# else:
+
+#     severity = "LOW"
+
+#     hydro_pressure = 800
+
+# # =====================================
+# # CLEANING EFFICIENCY ESTIMATION
+# # =====================================
+
+# before = round(
+#     fouling_percentage,
+#     2
+# )
+
+# after = round(
+#     before * 0.05,
+#     2
+# )
+
+# efficiency = round(
+#     ((before-after)/before)*100,
+#     2
+# )
+
+# # =====================================
+# # DISPLAY RESULTS
+# # =====================================
+
+# print("\n----- ANALYSIS REPORT -----")
+
+# print(
+#     "Fouling Percentage:",
+#     before,
+#     "%"
+# )
+
+# print(
+#     "Severity:",
+#     severity
+# )
+
+# print(
+#     "Recommended Pressure:",
+#     hydro_pressure,
+#     "bar"
+# )
+
+# print(
+#     "Expected Cleaning Efficiency:",
+#     efficiency,
+#     "%"
+# )
+
+# # =====================================
+# # SAVE REPORT
+# # =====================================
+
+# report = pd.DataFrame({
+
+#     "Date":[datetime.now()],
+#     "Fouling %":[before],
+#     "Severity":[severity],
+#     "Pressure(bar)":[hydro_pressure],
+#     "Cleaning Efficiency %":[efficiency]
+
+# })
+
+# report.to_excel(
+#     "Latex_Column_Report.xlsx",
+#     index=False
+# )
+
+# print(
+#     "\nExcel Report Saved"
+# )
+
+# # =====================================
+# # SAVE DETECTED IMAGE
+# # =====================================
+
+# contours,_ = cv2.findContours(
+#     thresh,
+#     cv2.RETR_EXTERNAL,
+#     cv2.CHAIN_APPROX_SIMPLE
+# )
+
+# output = img.copy()
+
+# for cnt in contours:
+
+#     area = cv2.contourArea(cnt)
+
+#     if area > 100:
+
+#         x,y,w,h = cv2.boundingRect(cnt)
+
+#         cv2.rectangle(
+#             output,
+#             (x,y),
+#             (x+w,y+h),
+#             (0,255,0),
+#             2
+#         )
+
+# cv2.imwrite(
+#     "Detected_Fouling.jpg",
+#     output
+# )
+
+# print(
+#     "Detected image saved as Detected_Fouling.jpg"
+# )
+
+
+
+#using rag/randomforest
+
+import pandas as pd
+
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
+
+# ==================================
+# LOAD DATA
+# ==================================
+
+data = pd.read_csv(
+    "fouling_dataset.csv"
+)
+
+# ==================================
+# INPUT FEATURES
+# ==================================
+
+X = data[
+[
+'Pressure_Drop',
+'Temperature',
+'Flow_Rate',
+'Operating_Hours',
+'Production_Rate'
+]
+]
+
+# ==================================
+# TARGET
+# ==================================
+
+y = data['Fouling']
+
+# ==================================
+# SPLIT
+# ==================================
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    random_state=42
+)
+
+# ==================================
+# TRAIN MODEL
+# ==================================
+
+model = RandomForestClassifier(
+    n_estimators=100,
+    random_state=42
+)
+
+model.fit(
+    X_train,
+    y_train
+)
+
+# ==================================
+# TEST
+# ==================================
+
+pred = model.predict(X_test)
+
+print(
+    "Accuracy:",
+    accuracy_score(
+        y_test,
+        pred
+    )
+)
+
+# ==================================
+# NEW LATEX COLUMN DATA
+# ==================================
+
+new_data = pd.DataFrame(
+{
+'Pressure_Drop':[0.55],
+'Temperature':[51],
+'Flow_Rate':[83],
+'Operating_Hours':[210],
+'Production_Rate':[79]
+}
+)
+
+prediction = model.predict(
+    new_data
+)
+
+result = prediction[0]
+
+# ==================================
+# CLEANING DECISION
+# ==================================
+
+if result == 0:
+
+    print(
+        "\nCOLUMN CLEAN"
+    )
+
+elif result == 1:
+
+    print(
+        "\nMEDIUM FOULING"
+    )
+
+    print(
+        "Schedule Cleaning"
+    )
+
+else:
+
+    print(
+        "\nHEAVY FOULING"
+    )
+
+    print(
+        "Start Hydrojet Robot"
+    )
+
+    print(
+        "Pressure = 1500 bar"
+    )

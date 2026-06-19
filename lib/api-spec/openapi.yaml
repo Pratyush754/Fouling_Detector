@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: API specification for Fouling Detector
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: prediction
+    description: Fouling prediction operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,88 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /predict:
+    post:
+      operationId: predictFouling
+      tags: [prediction]
+      summary: Predict fouling status
+      description: Predicts fouling level for a latex column based on sensor readings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensorInput"
+      responses:
+        "200":
+          description: Prediction result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionResult"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /history:
+    get:
+      operationId: getPredictionHistory
+      tags: [prediction]
+      summary: Get prediction history
+      description: Returns recent fouling prediction records
+      responses:
+        "200":
+          description: List of past predictions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PredictionRecord"
+
+  /history/{id}:
+    delete:
+      operationId: deletePrediction
+      tags: [prediction]
+      summary: Delete a prediction record
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /stats:
+    get:
+      operationId: getFoulingStats
+      tags: [prediction]
+      summary: Get fouling statistics
+      description: Returns aggregated stats about fouling predictions
+      responses:
+        "200":
+          description: Fouling statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FoulingStats"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +118,152 @@ components:
       required:
         - status
 
+    SensorInput:
+      type: object
+      required:
+        - pressureDrop
+        - temperature
+        - flowRate
+        - operatingHours
+        - productionRate
+      properties:
+        pressureDrop:
+          type: number
+          description: Pressure drop across the column (bar)
+        temperature:
+          type: number
+          description: Operating temperature (°C)
+        flowRate:
+          type: number
+          description: Flow rate (L/h)
+        operatingHours:
+          type: number
+          description: Total operating hours since last clean
+        productionRate:
+          type: number
+          description: Current production rate (%)
+
+    PredictionResult:
+      type: object
+      required:
+        - foulingLevel
+        - severity
+        - confidence
+        - recommendation
+        - hydroPressure
+        - cleaningRequired
+        - id
+      properties:
+        id:
+          type: integer
+        foulingLevel:
+          type: integer
+          description: "0=Clean, 1=Medium, 2=Heavy"
+        severity:
+          type: string
+          description: "CLEAN, MEDIUM, or HEAVY"
+        confidence:
+          type: number
+          description: Confidence score 0-100
+        recommendation:
+          type: string
+        hydroPressure:
+          type: ["integer", "null"]
+          description: Recommended hydrojet pressure in bar if cleaning needed
+        cleaningRequired:
+          type: boolean
+        estimatedDowntime:
+          type: ["string", "null"]
+        sensorInput:
+          $ref: "#/components/schemas/SensorInput"
+
+    PredictionRecord:
+      type: object
+      required:
+        - id
+        - foulingLevel
+        - severity
+        - confidence
+        - recommendation
+        - hydroPressure
+        - cleaningRequired
+        - createdAt
+        - pressureDrop
+        - temperature
+        - flowRate
+        - operatingHours
+        - productionRate
+      properties:
+        id:
+          type: integer
+        foulingLevel:
+          type: integer
+        severity:
+          type: string
+        confidence:
+          type: number
+        recommendation:
+          type: string
+        hydroPressure:
+          type: ["integer", "null"]
+        cleaningRequired:
+          type: boolean
+        estimatedDowntime:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+        pressureDrop:
+          type: number
+        temperature:
+          type: number
+        flowRate:
+          type: number
+        operatingHours:
+          type: number
+        productionRate:
+          type: number
+
+    FoulingStats:
+      type: object
+      required:
+        - total
+        - clean
+        - medium
+        - heavy
+        - cleanRate
+        - mediumRate
+        - heavyRate
+        - avgConfidence
+      properties:
+        total:
+          type: integer
+        clean:
+          type: integer
+        medium:
+          type: integer
+        heavy:
+          type: integer
+        cleanRate:
+          type: number
+        mediumRate:
+          type: number
+        heavyRate:
+          type: number
+        avgConfidence:
+          type: number
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+
+    SuccessResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
