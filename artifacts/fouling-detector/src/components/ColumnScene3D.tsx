@@ -124,9 +124,7 @@ function HydrojetSpray({ robotZone, phase }: { robotZone: number | null; phase: 
       <bufferGeometry>
         <bufferAttribute
           attach="attributes-position"
-          count={N}
-          array={positions}
-          itemSize={3}
+          args={[positions, 3]}
         />
       </bufferGeometry>
       <pointsMaterial color="#22d3ee" size={0.055} transparent opacity={0.85} sizeAttenuation />
