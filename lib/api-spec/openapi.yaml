@@ -12,6 +12,8 @@ tags:
     description: Health operations
   - name: prediction
     description: Fouling prediction operations
+  - name: robot
+    description: Hydrojet robot control
 paths:
   /healthz:
     get:
@@ -93,6 +95,128 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /robot/status:
+    get:
+      operationId: getRobotStatus
+      tags: [robot]
+      summary: Get current robot status
+      responses:
+        "200":
+          description: Robot status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RobotStatus"
+
+  /robot/dispatch:
+    post:
+      operationId: dispatchRobotJob
+      tags: [robot]
+      summary: Dispatch a hydrojet cleaning job
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DispatchJobInput"
+      responses:
+        "200":
+          description: Job created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RobotJob"
+        "400":
+          description: Invalid input or robot busy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /robot/jobs:
+    get:
+      operationId: getRobotJobs
+      tags: [robot]
+      summary: List all robot cleaning jobs
+      responses:
+        "200":
+          description: List of jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RobotJob"
+
+  /robot/jobs/{id}/advance:
+    post:
+      operationId: advanceRobotJob
+      tags: [robot]
+      summary: Advance a robot job to the next status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Updated job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RobotJob"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /robot/jobs/{id}/abort:
+    post:
+      operationId: abortRobotJob
+      tags: [robot]
+      summary: Abort a robot job
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Aborted job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RobotJob"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /robot/auto-mode:
+    post:
+      operationId: setAutoMode
+      tags: [robot]
+      summary: Enable or disable auto-dispatch mode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutoModeInput"
+      responses:
+        "200":
+          description: Updated mode
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RobotStatus"
 
   /stats:
     get:
@@ -251,6 +375,92 @@ components:
           type: number
         avgConfidence:
           type: number
+
+    RobotStatus:
+      type: object
+      required:
+        - state
+        - autoMode
+        - autoTriggerLevel
+        - activeJobId
+        - queuedCount
+      properties:
+        state:
+          type: string
+          description: "IDLE | ACTIVE | QUEUED"
+        autoMode:
+          type: boolean
+        autoTriggerLevel:
+          type: integer
+          description: "1=medium+heavy, 2=heavy only"
+        activeJobId:
+          type: ["integer", "null"]
+        queuedCount:
+          type: integer
+
+    DispatchJobInput:
+      type: object
+      required:
+        - pressureBar
+        - columnId
+      properties:
+        pressureBar:
+          type: integer
+          description: Hydrojet pressure in bar (800–1500)
+        columnId:
+          type: string
+        predictionId:
+          type: ["integer", "null"]
+        foulingLevel:
+          type: ["integer", "null"]
+        notes:
+          type: ["string", "null"]
+
+    AutoModeInput:
+      type: object
+      required:
+        - autoMode
+      properties:
+        autoMode:
+          type: boolean
+        autoTriggerLevel:
+          type: integer
+
+    RobotJob:
+      type: object
+      required:
+        - id
+        - status
+        - pressureBar
+        - columnId
+        - triggeredBy
+        - createdAt
+      properties:
+        id:
+          type: integer
+        predictionId:
+          type: ["integer", "null"]
+        status:
+          type: string
+          description: "QUEUED | ACTIVE | COMPLETED | ABORTED"
+        pressureBar:
+          type: integer
+        columnId:
+          type: string
+        triggeredBy:
+          type: string
+        foulingLevel:
+          type: ["integer", "null"]
+        notes:
+          type: ["string", "null"]
+        cleaningEfficiency:
+          type: ["number", "null"]
+        startedAt:
+          type: ["string", "null"]
+        completedAt:
+          type: ["string", "null"]
+        createdAt:
+          type: string
 
     ErrorResponse:
       type: object

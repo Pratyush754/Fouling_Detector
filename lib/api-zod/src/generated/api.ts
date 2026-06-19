@@ -84,6 +84,128 @@ export const DeletePredictionResponse = zod.object({
 
 
 /**
+ * @summary Get current robot status
+ */
+export const GetRobotStatusResponse = zod.object({
+  "state": zod.string().describe('IDLE | ACTIVE | QUEUED'),
+  "autoMode": zod.boolean(),
+  "autoTriggerLevel": zod.number().describe('1=medium+heavy, 2=heavy only'),
+  "activeJobId": zod.number().nullable(),
+  "queuedCount": zod.number()
+})
+
+
+/**
+ * @summary Dispatch a hydrojet cleaning job
+ */
+export const DispatchRobotJobBody = zod.object({
+  "pressureBar": zod.number().describe('Hydrojet pressure in bar (800–1500)'),
+  "columnId": zod.string(),
+  "predictionId": zod.number().nullish(),
+  "foulingLevel": zod.number().nullish(),
+  "notes": zod.string().nullish()
+})
+
+export const DispatchRobotJobResponse = zod.object({
+  "id": zod.number(),
+  "predictionId": zod.number().nullish(),
+  "status": zod.string().describe('QUEUED | ACTIVE | COMPLETED | ABORTED'),
+  "pressureBar": zod.number(),
+  "columnId": zod.string(),
+  "triggeredBy": zod.string(),
+  "foulingLevel": zod.number().nullish(),
+  "notes": zod.string().nullish(),
+  "cleaningEfficiency": zod.number().nullish(),
+  "startedAt": zod.string().nullish(),
+  "completedAt": zod.string().nullish(),
+  "createdAt": zod.string()
+})
+
+
+/**
+ * @summary List all robot cleaning jobs
+ */
+export const GetRobotJobsResponseItem = zod.object({
+  "id": zod.number(),
+  "predictionId": zod.number().nullish(),
+  "status": zod.string().describe('QUEUED | ACTIVE | COMPLETED | ABORTED'),
+  "pressureBar": zod.number(),
+  "columnId": zod.string(),
+  "triggeredBy": zod.string(),
+  "foulingLevel": zod.number().nullish(),
+  "notes": zod.string().nullish(),
+  "cleaningEfficiency": zod.number().nullish(),
+  "startedAt": zod.string().nullish(),
+  "completedAt": zod.string().nullish(),
+  "createdAt": zod.string()
+})
+export const GetRobotJobsResponse = zod.array(GetRobotJobsResponseItem)
+
+
+/**
+ * @summary Advance a robot job to the next status
+ */
+export const AdvanceRobotJobParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const AdvanceRobotJobResponse = zod.object({
+  "id": zod.number(),
+  "predictionId": zod.number().nullish(),
+  "status": zod.string().describe('QUEUED | ACTIVE | COMPLETED | ABORTED'),
+  "pressureBar": zod.number(),
+  "columnId": zod.string(),
+  "triggeredBy": zod.string(),
+  "foulingLevel": zod.number().nullish(),
+  "notes": zod.string().nullish(),
+  "cleaningEfficiency": zod.number().nullish(),
+  "startedAt": zod.string().nullish(),
+  "completedAt": zod.string().nullish(),
+  "createdAt": zod.string()
+})
+
+
+/**
+ * @summary Abort a robot job
+ */
+export const AbortRobotJobParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const AbortRobotJobResponse = zod.object({
+  "id": zod.number(),
+  "predictionId": zod.number().nullish(),
+  "status": zod.string().describe('QUEUED | ACTIVE | COMPLETED | ABORTED'),
+  "pressureBar": zod.number(),
+  "columnId": zod.string(),
+  "triggeredBy": zod.string(),
+  "foulingLevel": zod.number().nullish(),
+  "notes": zod.string().nullish(),
+  "cleaningEfficiency": zod.number().nullish(),
+  "startedAt": zod.string().nullish(),
+  "completedAt": zod.string().nullish(),
+  "createdAt": zod.string()
+})
+
+
+/**
+ * @summary Enable or disable auto-dispatch mode
+ */
+export const SetAutoModeBody = zod.object({
+  "autoMode": zod.boolean(),
+  "autoTriggerLevel": zod.number().optional()
+})
+
+export const SetAutoModeResponse = zod.object({
+  "state": zod.string().describe('IDLE | ACTIVE | QUEUED'),
+  "autoMode": zod.boolean(),
+  "autoTriggerLevel": zod.number().describe('1=medium+heavy, 2=heavy only'),
+  "activeJobId": zod.number().nullable(),
+  "queuedCount": zod.number()
+})
+
+
+/**
  * Returns aggregated stats about fouling predictions
  * @summary Get fouling statistics
  */

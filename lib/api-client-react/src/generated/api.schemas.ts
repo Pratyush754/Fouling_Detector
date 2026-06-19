@@ -72,6 +72,56 @@ export interface FoulingStats {
   avgConfidence: number;
 }
 
+export interface RobotStatus {
+  /** IDLE | ACTIVE | QUEUED */
+  state: string;
+  autoMode: boolean;
+  /** 1=medium+heavy, 2=heavy only */
+  autoTriggerLevel: number;
+  /** @nullable */
+  activeJobId: number | null;
+  queuedCount: number;
+}
+
+export interface DispatchJobInput {
+  /** Hydrojet pressure in bar (800–1500) */
+  pressureBar: number;
+  columnId: string;
+  /** @nullable */
+  predictionId?: number | null;
+  /** @nullable */
+  foulingLevel?: number | null;
+  /** @nullable */
+  notes?: string | null;
+}
+
+export interface AutoModeInput {
+  autoMode: boolean;
+  autoTriggerLevel?: number;
+}
+
+export interface RobotJob {
+  id: number;
+  /** @nullable */
+  predictionId?: number | null;
+  /** QUEUED | ACTIVE | COMPLETED | ABORTED */
+  status: string;
+  pressureBar: number;
+  columnId: string;
+  triggeredBy: string;
+  /** @nullable */
+  foulingLevel?: number | null;
+  /** @nullable */
+  notes?: string | null;
+  /** @nullable */
+  cleaningEfficiency?: number | null;
+  /** @nullable */
+  startedAt?: string | null;
+  /** @nullable */
+  completedAt?: string | null;
+  createdAt: string;
+}
+
 export interface ErrorResponse {
   error: string;
 }

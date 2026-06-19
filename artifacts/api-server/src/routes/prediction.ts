@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, predictionsTable } from "@workspace/db";
+import { db, predictionsTable, robotJobsTable, robotConfigTable } from "@workspace/db";
 import { desc, eq, count, avg, sql } from "drizzle-orm";
 import { PredictFoulingBody, DeletePredictionParams } from "@workspace/api-zod";
 
@@ -113,6 +113,29 @@ router.post("/predict", async (req, res) => {
     cleaningRequired: prediction.cleaningRequired,
     estimatedDowntime: prediction.estimatedDowntime,
   }).returning();
+
+  // Auto-dispatch robot job if auto mode is enabled and severity meets threshold
+  if (prediction.cleaningRequired && prediction.hydroPressure) {
+    const configRows = await db.select().from(robotConfigTable).limit(1);
+    if (configRows.length > 0) {
+      const config = configRows[0];
+      const shouldAutoDispatch =
+        config.autoMode &&
+        ((config.autoTriggerLevel === 1 && prediction.foulingLevel >= 1) ||
+         (config.autoTriggerLevel === 2 && prediction.foulingLevel >= 2));
+      if (shouldAutoDispatch) {
+        await db.insert(robotJobsTable).values({
+          predictionId: record.id,
+          pressureBar: prediction.hydroPressure,
+          columnId: "UNIT_04",
+          foulingLevel: prediction.foulingLevel,
+          status: "QUEUED",
+          triggeredBy: "AUTO",
+          notes: `Auto-dispatched: ${prediction.severity} fouling detected (${prediction.confidence}% confidence)`,
+        });
+      }
+    }
+  }
 
   return res.json({
     id: record.id,

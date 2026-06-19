@@ -6,10 +6,14 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './autoModeInput';
+export * from './dispatchJobInput';
 export * from './errorResponse';
 export * from './foulingStats';
 export * from './healthStatus';
 export * from './predictionRecord';
 export * from './predictionResult';
+export * from './robotJob';
+export * from './robotStatus';
 export * from './sensorInput';
 export * from './successResponse';
