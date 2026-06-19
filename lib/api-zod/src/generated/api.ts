@@ -189,6 +189,66 @@ export const AbortRobotJobResponse = zod.object({
 
 
 /**
+ * @summary Get live mission state for a job
+ */
+export const GetMissionStateParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const GetMissionStateResponse = zod.object({
+  "missionId": zod.number(),
+  "jobId": zod.number(),
+  "phase": zod.string().describe('ENTERING|SCANNING|CLEANING|EXITING|COMPLETE'),
+  "robotZone": zod.number().nullable().describe('Current zone robot is in (null if entering\/exiting)'),
+  "elapsedMs": zod.number(),
+  "progressPct": zod.number(),
+  "zones": zod.array(zod.object({
+  "id": zod.number(),
+  "zoneNumber": zod.number(),
+  "foulingLevel": zod.number().describe('0=clean,1=light,2=medium,3=heavy'),
+  "status": zod.string().describe('PENDING|SCANNING|CLEAN|FOULED|CLEANING|CLEANED'),
+  "scannedAt": zod.string().nullish(),
+  "cleanStartedAt": zod.string().nullish(),
+  "cleanedAt": zod.string().nullish()
+})),
+  "fouledZones": zod.number(),
+  "cleanedZones": zod.number(),
+  "startedAt": zod.string(),
+  "completedAt": zod.string().nullish()
+})
+
+
+/**
+ * @summary Start autonomous robot mission for a job
+ */
+export const StartMissionParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const StartMissionResponse = zod.object({
+  "missionId": zod.number(),
+  "jobId": zod.number(),
+  "phase": zod.string().describe('ENTERING|SCANNING|CLEANING|EXITING|COMPLETE'),
+  "robotZone": zod.number().nullable().describe('Current zone robot is in (null if entering\/exiting)'),
+  "elapsedMs": zod.number(),
+  "progressPct": zod.number(),
+  "zones": zod.array(zod.object({
+  "id": zod.number(),
+  "zoneNumber": zod.number(),
+  "foulingLevel": zod.number().describe('0=clean,1=light,2=medium,3=heavy'),
+  "status": zod.string().describe('PENDING|SCANNING|CLEAN|FOULED|CLEANING|CLEANED'),
+  "scannedAt": zod.string().nullish(),
+  "cleanStartedAt": zod.string().nullish(),
+  "cleanedAt": zod.string().nullish()
+})),
+  "fouledZones": zod.number(),
+  "cleanedZones": zod.number(),
+  "startedAt": zod.string(),
+  "completedAt": zod.string().nullish()
+})
+
+
+/**
  * @summary Enable or disable auto-dispatch mode
  */
 export const SetAutoModeBody = zod.object({

@@ -11,6 +11,8 @@ export * from './dispatchJobInput';
 export * from './errorResponse';
 export * from './foulingStats';
 export * from './healthStatus';
+export * from './missionState';
+export * from './missionZone';
 export * from './predictionRecord';
 export * from './predictionResult';
 export * from './robotJob';

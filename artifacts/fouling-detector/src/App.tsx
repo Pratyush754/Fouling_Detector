@@ -2,12 +2,13 @@ import { Switch, Route, Router as WouterRouter, Link, useLocation } from "wouter
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Activity, BarChart3, Clock, LayoutDashboard, Settings2, AlertTriangle, Bot } from "lucide-react";
+import { Activity, BarChart3, Clock, LayoutDashboard, Settings2, AlertTriangle, Bot, Radio } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import Home from "@/pages/home";
 import History from "@/pages/history";
 import Stats from "@/pages/stats";
 import Robot from "@/pages/robot";
+import Mission from "@/pages/mission";
 
 const queryClient = new QueryClient();
 
@@ -19,6 +20,7 @@ function Layout({ children }: { children: React.ReactNode }) {
     { href: "/history", label: "Scan History", icon: Clock },
     { href: "/stats", label: "Analytics", icon: BarChart3 },
     { href: "/robot", label: "Robot Control", icon: Bot },
+    { href: "/mission", label: "Mission Monitor", icon: Radio },
   ];
 
   return (
@@ -78,6 +80,7 @@ function Router() {
       <Route path="/history" component={History} />
       <Route path="/stats" component={Stats} />
       <Route path="/robot" component={Robot} />
+      <Route path="/mission" component={Mission} />
       <Route component={NotFound} />
     </Switch>
   );

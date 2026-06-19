@@ -199,6 +199,62 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /robot/jobs/{id}/mission:
+    get:
+      operationId: getMissionState
+      tags: [robot]
+      summary: Get live mission state for a job
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Mission state with zone details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MissionState"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /robot/jobs/{id}/mission/start:
+    post:
+      operationId: startMission
+      tags: [robot]
+      summary: Start autonomous robot mission for a job
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Mission started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MissionState"
+        "400":
+          description: Cannot start mission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /robot/auto-mode:
     post:
       operationId: setAutoMode
@@ -375,6 +431,72 @@ components:
           type: number
         avgConfidence:
           type: number
+
+    MissionZone:
+      type: object
+      required:
+        - id
+        - zoneNumber
+        - foulingLevel
+        - status
+      properties:
+        id:
+          type: integer
+        zoneNumber:
+          type: integer
+        foulingLevel:
+          type: integer
+          description: "0=clean,1=light,2=medium,3=heavy"
+        status:
+          type: string
+          description: "PENDING|SCANNING|CLEAN|FOULED|CLEANING|CLEANED"
+        scannedAt:
+          type: ["string", "null"]
+        cleanStartedAt:
+          type: ["string", "null"]
+        cleanedAt:
+          type: ["string", "null"]
+
+    MissionState:
+      type: object
+      required:
+        - missionId
+        - jobId
+        - phase
+        - robotZone
+        - elapsedMs
+        - progressPct
+        - zones
+        - fouledZones
+        - cleanedZones
+        - startedAt
+      properties:
+        missionId:
+          type: integer
+        jobId:
+          type: integer
+        phase:
+          type: string
+          description: "ENTERING|SCANNING|CLEANING|EXITING|COMPLETE"
+        robotZone:
+          type: ["integer", "null"]
+          description: "Current zone robot is in (null if entering/exiting)"
+        elapsedMs:
+          type: integer
+        progressPct:
+          type: number
+        zones:
+          type: array
+          items:
+            $ref: "#/components/schemas/MissionZone"
+        fouledZones:
+          type: integer
+        cleanedZones:
+          type: integer
+        startedAt:
+          type: string
+        completedAt:
+          type: ["string", "null"]
 
     RobotStatus:
       type: object

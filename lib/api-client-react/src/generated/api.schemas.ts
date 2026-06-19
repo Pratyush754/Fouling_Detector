@@ -72,6 +72,41 @@ export interface FoulingStats {
   avgConfidence: number;
 }
 
+export interface MissionZone {
+  id: number;
+  zoneNumber: number;
+  /** 0=clean,1=light,2=medium,3=heavy */
+  foulingLevel: number;
+  /** PENDING|SCANNING|CLEAN|FOULED|CLEANING|CLEANED */
+  status: string;
+  /** @nullable */
+  scannedAt?: string | null;
+  /** @nullable */
+  cleanStartedAt?: string | null;
+  /** @nullable */
+  cleanedAt?: string | null;
+}
+
+export interface MissionState {
+  missionId: number;
+  jobId: number;
+  /** ENTERING|SCANNING|CLEANING|EXITING|COMPLETE */
+  phase: string;
+  /**
+     * Current zone robot is in (null if entering/exiting)
+     * @nullable
+     */
+  robotZone: number | null;
+  elapsedMs: number;
+  progressPct: number;
+  zones: MissionZone[];
+  fouledZones: number;
+  cleanedZones: number;
+  startedAt: string;
+  /** @nullable */
+  completedAt?: string | null;
+}
+
 export interface RobotStatus {
   /** IDLE | ACTIVE | QUEUED */
   state: string;

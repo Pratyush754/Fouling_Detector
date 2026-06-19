@@ -25,6 +25,7 @@ import type {
   ErrorResponse,
   FoulingStats,
   HealthStatus,
+  MissionState,
   PredictionRecord,
   PredictionResult,
   RobotJob,
@@ -706,6 +707,153 @@ export const useAbortRobotJob = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getAbortRobotJobMutationOptions(options));
+    }
+
+export const getGetMissionStateUrl = (id: number,) => {
+
+
+
+
+  return `/api/robot/jobs/${id}/mission`
+}
+
+/**
+ * @summary Get live mission state for a job
+ */
+export const getMissionState = async (id: number, options?: RequestInit): Promise<MissionState> => {
+
+  return customFetch<MissionState>(getGetMissionStateUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetMissionStateQueryKey = (id: number,) => {
+    return [
+    `/api/robot/jobs/${id}/mission`
+    ] as const;
+    }
+
+
+export const getGetMissionStateQueryOptions = <TData = Awaited<ReturnType<typeof getMissionState>>, TError = ErrorType<ErrorResponse>>(id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMissionState>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMissionStateQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMissionState>>> = ({ signal }) => getMissionState(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMissionState>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetMissionStateQueryResult = NonNullable<Awaited<ReturnType<typeof getMissionState>>>
+export type GetMissionStateQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary Get live mission state for a job
+ */
+
+export function useGetMissionState<TData = Awaited<ReturnType<typeof getMissionState>>, TError = ErrorType<ErrorResponse>>(
+ id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMissionState>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetMissionStateQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getStartMissionUrl = (id: number,) => {
+
+
+
+
+  return `/api/robot/jobs/${id}/mission/start`
+}
+
+/**
+ * @summary Start autonomous robot mission for a job
+ */
+export const startMission = async (id: number, options?: RequestInit): Promise<MissionState> => {
+
+  return customFetch<MissionState>(getStartMissionUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getStartMissionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startMission>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startMission>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['startMission'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startMission>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  startMission(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartMissionMutationResult = NonNullable<Awaited<ReturnType<typeof startMission>>>
+
+    export type StartMissionMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Start autonomous robot mission for a job
+ */
+export const useStartMission = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startMission>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof startMission>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getStartMissionMutationOptions(options));
     }
 
 export const getSetAutoModeUrl = () => {
