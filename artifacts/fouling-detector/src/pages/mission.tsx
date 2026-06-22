@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense, Component } from "react";
+import { useState, useEffect, useRef, lazy, Suspense, Component } from "react";
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -129,7 +129,34 @@ function Column2D({ zones, phase, robotZone, elapsedMs }: {
   robotZone: number | null;
   elapsedMs: number;
 }) {
-  const top = () => continuousTop(phase, elapsedMs, robotZone);
+  // ── 60 fps smooth position via requestAnimationFrame ──────────────────────
+  // The server sends elapsedMs every ~500 ms. Instead of snapping the robot to
+  // the new position every half-second, we record the client time when the
+  // server value arrived, then extrapolate locally at 60 fps so motion is
+  // perfectly fluid with no CSS-transition fighting.
+  const baseRef = useRef<{ elapsedMs: number; receivedAt: number }>({ elapsedMs: 0, receivedAt: Date.now() });
+  const [smoothTop, setSmoothTop] = useState("-14%");
+  const rafRef = useRef<number>(0);
+
+  // Update the base whenever server sends a new value
+  useEffect(() => {
+    baseRef.current = { elapsedMs, receivedAt: Date.now() };
+  }, [elapsedMs]);
+
+  // rAF loop — runs for ENTERING and SCANNING; for others a single frame is enough
+  useEffect(() => {
+    const tick = () => {
+      const { elapsedMs: base, receivedAt } = baseRef.current;
+      const live = base + (Date.now() - receivedAt);
+      setSmoothTop(continuousTop(phase, live, robotZone));
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [phase, robotZone]);
+
+  // For CLEANING, add a CSS transition so inter-zone travel looks physical
+  const markerTransition = phase === "CLEANING" ? "transition-[top] duration-[800ms] ease-in-out" : "";
 
   const zoneBg = (status: string) => {
     switch (status) {
@@ -159,9 +186,9 @@ function Column2D({ zones, phase, robotZone, elapsedMs }: {
             </div>
           );
         })}
-        {/* Robot marker */}
+        {/* Robot marker – position driven by 60 fps rAF loop, no CSS transition during scan */}
         {phase !== "COMPLETE" && (
-          <div className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 transition-all duration-700 ease-in-out" style={{ top: top() }}>
+          <div className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 ${markerTransition}`} style={{ top: smoothTop }}>
             <div className={`w-20 h-7 rounded border-2 flex items-center justify-center gap-1 shadow-lg font-mono text-[9px] font-black text-zinc-900
               ${phase === "SCANNING" ? "bg-blue-200 border-blue-500 shadow-blue-500/40" :
                 phase === "CLEANING" ? "bg-cyan-200 border-cyan-500 shadow-cyan-500/40" :
