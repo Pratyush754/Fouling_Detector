@@ -84,18 +84,52 @@ function FoulingDots({ level }: { level: number }) {
   );
 }
 
+// ─── Mission timing (must match backend constants) ────────────────────────────
+const ENTER_MS        = 3000;
+const SCAN_MS_PER_ZONE = 3500;
+const TOTAL_SCAN_MS   = SCAN_MS_PER_ZONE * 10; // 35 000 ms
+
+/**
+ * Compute continuous robot position (% from top of column) from elapsed time.
+ * No zone-snapping: position interpolates smoothly within every phase.
+ *   ENTERING  → -14% … 0%   (robot slides in from above)
+ *   SCANNING  →  0%  … 97%  (robot sweeps top-to-bottom continuously)
+ *   CLEANING  → center of robotZone (CSS transition handles inter-zone travel)
+ *   EXITING   →  97% … -14% (robot exits back through top pipe)
+ */
+function continuousTop(
+  phase: string,
+  elapsedMs: number,
+  robotZone: number | null,
+): string {
+  if (phase === "ENTERING") {
+    const frac = Math.min(1, Math.max(0, elapsedMs / ENTER_MS));
+    return `${(-14 + frac * 14).toFixed(2)}%`;           // -14% → 0%
+  }
+  if (phase === "SCANNING") {
+    const scanElapsed = Math.max(0, elapsedMs - ENTER_MS);
+    const frac = Math.min(1, scanElapsed / TOTAL_SCAN_MS);
+    return `${(frac * 97).toFixed(2)}%`;                  // 0% → 97%
+  }
+  if (phase === "CLEANING" && robotZone !== null) {
+    // Snap to the center of the fouled zone being cleaned.
+    // CSS transition on the element provides smooth inter-zone travel.
+    return `${((robotZone - 1) * 10 + 5).toFixed(1)}%`;
+  }
+  if (phase === "EXITING") {
+    return "-14%";   // animate back up (CSS transition handles it)
+  }
+  return "-14%";
+}
+
 // ─── 2D Column ────────────────────────────────────────────────────────────────
-function Column2D({ zones, phase, robotZone }: {
+function Column2D({ zones, phase, robotZone, elapsedMs }: {
   zones: MissionState["zones"];
   phase: string;
   robotZone: number | null;
+  elapsedMs: number;
 }) {
-  const top = () => {
-    if (phase === "EXITING" || phase === "COMPLETE") return "-8%";
-    if (phase === "ENTERING") return "-8%";
-    if (robotZone !== null) return `${(robotZone - 1) * 10 + 5}%`;
-    return "-8%";
-  };
+  const top = () => continuousTop(phase, elapsedMs, robotZone);
 
   const zoneBg = (status: string) => {
     switch (status) {
@@ -473,7 +507,7 @@ export default function MissionMonitor() {
                   </Suspense>
                 </Scene3DBoundary>
               ) : (
-                <Column2D zones={zones} phase={phase} robotZone={robotZone} />
+                <Column2D zones={zones} phase={phase} robotZone={robotZone} elapsedMs={localElapsedMs} />
               )
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center gap-5 p-8">
