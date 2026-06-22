@@ -530,7 +530,7 @@ export default function MissionMonitor() {
                       <span className="font-mono text-xs text-muted-foreground">LOADING 3D ENGINE...</span>
                     </div>
                   }>
-                    <ColumnScene3D zones={zones} phase={phase} robotZone={robotZone} pressureBar={currentJob?.pressureBar} />
+                    <ColumnScene3D zones={zones} phase={phase} robotZone={robotZone} pressureBar={currentJob?.pressureBar} elapsedMs={localElapsedMs} />
                   </Suspense>
                 </Scene3DBoundary>
               ) : (

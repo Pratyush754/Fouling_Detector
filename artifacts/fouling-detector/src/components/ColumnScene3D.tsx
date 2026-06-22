@@ -1,33 +1,79 @@
-import { useRef, useMemo } from "react";
+import { useRef, useMemo, useEffect } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 
-interface ZoneData {
-  zoneNumber: number;
-  foulingLevel: number;
-  status: string;
-}
+// ─── Mission timing (must match backend) ──────────────────────────────────────
+const ENTER_MS   = 3000;
+const SCAN_TOTAL = 3500 * 10; // 35 000 ms — full scan sweep
 
-interface Props {
-  zones: ZoneData[];
-  phase: string;
-  robotZone: number | null;
-  pressureBar?: number;
-}
-
-// Zone Y center: zone 1 = top = +4.5, zone 10 = bottom = -4.5
+// Column Y layout: zone 1 = top (+4.5), zone 10 = bottom (−4.5)
 function zoneY(zoneNum: number) {
   return 4.5 - (zoneNum - 1) * 1.0;
 }
 
-function getRobotTargetY(phase: string, robotZone: number | null): number {
-  if (phase === "ENTERING") return 7.0;
-  if (phase === "EXITING" || phase === "COMPLETE") return 7.5;
-  if (robotZone !== null) return zoneY(robotZone);
+/**
+ * Compute the continuous robot Y from live elapsed ms.
+ * ENTERING : 7.0 → 4.5   (enters through top pipe)
+ * SCANNING  : 4.5 → −4.5  (sweeps every tray continuously, no snapping)
+ * CLEANING  : zoneY(robotZone) — returned as target; Robot lerps to it
+ * EXITING   : −4.5 → 7.5  (exits back up)
+ */
+function continuousRobotY(
+  phase: string,
+  liveMs: number,
+  robotZone: number | null,
+): number {
+  if (phase === "ENTERING") {
+    const frac = Math.min(1, Math.max(0, liveMs / ENTER_MS));
+    return 7.0 - frac * 2.5;                         // 7.0 → 4.5
+  }
+  if (phase === "SCANNING") {
+    const scan = Math.max(0, liveMs - ENTER_MS);
+    const frac = Math.min(1, scan / SCAN_TOTAL);
+    return 4.5 - frac * 9.0;                          // 4.5 → −4.5
+  }
+  if (phase === "CLEANING" && robotZone !== null) {
+    return zoneY(robotZone);                           // Robot lerps to this
+  }
+  if (phase === "EXITING" || phase === "COMPLETE") {
+    return 7.5;
+  }
   return 7.0;
 }
 
+// ─── Shared live state (updated once per frame by SceneController) ─────────────
+interface Shared {
+  robotY: number;
+}
+
+// ─── SceneController ──────────────────────────────────────────────────────────
+// Lives inside <Canvas>. Owns the per-frame elapsed-time extrapolation and
+// writes to `shared.current.robotY` so every sibling reads the same value.
+function SceneController({
+  phase, robotZone, elapsedMs, shared,
+}: {
+  phase: string;
+  robotZone: number | null;
+  elapsedMs: number;
+  shared: React.MutableRefObject<Shared>;
+}) {
+  const baseRef = useRef({ elapsedMs: 0, receivedAt: Date.now() });
+
+  useEffect(() => {
+    baseRef.current = { elapsedMs, receivedAt: Date.now() };
+  }, [elapsedMs]);
+
+  useFrame(() => {
+    const { elapsedMs: base, receivedAt } = baseRef.current;
+    const live = base + (Date.now() - receivedAt);
+    shared.current.robotY = continuousRobotY(phase, live, robotZone);
+  });
+
+  return null;
+}
+
+// ─── Zone colours ─────────────────────────────────────────────────────────────
 function getZoneColor(status: string, foulingLevel: number): string {
   switch (status) {
     case "SCANNING":  return "#1d4ed8";
@@ -38,7 +84,6 @@ function getZoneColor(status: string, foulingLevel: number): string {
     default:          return "#111827";
   }
 }
-
 function getZoneEmissive(status: string): string {
   switch (status) {
     case "SCANNING":  return "#1d4ed8";
@@ -50,9 +95,10 @@ function getZoneEmissive(status: string): string {
 }
 
 // ─── Zone segment ─────────────────────────────────────────────────────────────
+interface ZoneData { zoneNumber: number; foulingLevel: number; status: string }
+
 function ZoneSegment({ zone, index }: { zone: ZoneData; index: number }) {
-  const meshRef = useRef<THREE.Mesh>(null!);
-  const matRef  = useRef<THREE.MeshStandardMaterial>(null!);
+  const matRef = useRef<THREE.MeshStandardMaterial>(null!);
 
   useFrame(() => {
     if (!matRef.current) return;
@@ -63,7 +109,7 @@ function ZoneSegment({ zone, index }: { zone: ZoneData; index: number }) {
   });
 
   return (
-    <mesh ref={meshRef} position={[0, zoneY(index + 1), 0]}>
+    <mesh position={[0, zoneY(index + 1), 0]}>
       <cylinderGeometry args={[1.38, 1.38, 0.93, 40]} />
       <meshStandardMaterial
         ref={matRef}
@@ -79,11 +125,16 @@ function ZoneSegment({ zone, index }: { zone: ZoneData; index: number }) {
   );
 }
 
-// ─── Hydrojet spray particles ──────────────────────────────────────────────────
-function HydrojetSpray({ robotZone, phase }: { robotZone: number | null; phase: string }) {
+// ─── Hydrojet spray ───────────────────────────────────────────────────────────
+function HydrojetSpray({
+  phase, shared,
+}: {
+  phase: string;
+  shared: React.MutableRefObject<Shared>;
+}) {
   const pointsRef = useRef<THREE.Points>(null!);
-
   const N = 200;
+
   const positions = useMemo(() => {
     const arr = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
@@ -98,34 +149,28 @@ function HydrojetSpray({ robotZone, phase }: { robotZone: number | null; phase: 
 
   useFrame((state) => {
     if (!pointsRef.current) return;
-    if (phase !== "CLEANING") {
-      pointsRef.current.visible = false;
-      return;
-    }
+    if (phase !== "CLEANING") { pointsRef.current.visible = false; return; }
     pointsRef.current.visible = true;
+    // Track continuous robot Y
+    pointsRef.current.position.y = shared.current.robotY;
     const t = state.clock.elapsedTime;
     const pos = pointsRef.current.geometry.attributes.position.array as Float32Array;
     for (let i = 0; i < N; i++) {
       const seed = i * 0.31;
       const angle = seed * 6.28 + t * 1.5;
-      const phase2 = ((t * 0.8 + seed) % 1.0);
-      const r = phase2 * 1.3;
+      const p2 = ((t * 0.8 + seed) % 1.0);
+      const r = p2 * 1.3;
       pos[i * 3 + 0] = Math.cos(angle) * r;
-      pos[i * 3 + 1] = (Math.sin(seed * 7.3 + t * 2) * 0.4) * (1 - phase2);
+      pos[i * 3 + 1] = (Math.sin(seed * 7.3 + t * 2) * 0.4) * (1 - p2);
       pos[i * 3 + 2] = Math.sin(angle) * r;
     }
     pointsRef.current.geometry.attributes.position.needsUpdate = true;
   });
 
-  const yPos = robotZone !== null ? zoneY(robotZone) : 0;
-
   return (
-    <points ref={pointsRef} position={[0, yPos, 0]}>
+    <points ref={pointsRef} position={[0, 0, 0]}>
       <bufferGeometry>
-        <bufferAttribute
-          attach="attributes-position"
-          args={[positions, 3]}
-        />
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
       </bufferGeometry>
       <pointsMaterial color="#22d3ee" size={0.055} transparent opacity={0.85} sizeAttenuation />
     </points>
@@ -133,19 +178,31 @@ function HydrojetSpray({ robotZone, phase }: { robotZone: number | null; phase: 
 }
 
 // ─── Robot mesh ────────────────────────────────────────────────────────────────
-function Robot({ phase, robotZone }: { phase: string; robotZone: number | null }) {
+function Robot({
+  phase, shared,
+}: {
+  phase: string;
+  shared: React.MutableRefObject<Shared>;
+}) {
   const groupRef = useRef<THREE.Group>(null!);
   const lightRef = useRef<THREE.PointLight>(null!);
 
-  const targetY = getRobotTargetY(phase, robotZone);
-
   useFrame((_, delta) => {
     if (!groupRef.current) return;
-    groupRef.current.position.y = THREE.MathUtils.lerp(
-      groupRef.current.position.y,
-      targetY,
-      Math.min(delta * 2.5, 0.15)
-    );
+    const targetY = shared.current.robotY;
+
+    if (phase === "SCANNING") {
+      // During scanning: follow the continuously computed Y directly (no lerp lag)
+      groupRef.current.position.y = targetY;
+    } else {
+      // Entering / Cleaning / Exiting: lerp for physical travel feel
+      groupRef.current.position.y = THREE.MathUtils.lerp(
+        groupRef.current.position.y,
+        targetY,
+        Math.min(delta * 3.0, 0.18),
+      );
+    }
+
     if (lightRef.current) {
       const t = Date.now() * 0.004;
       const base = phase === "CLEANING" ? 2.5 : phase === "SCANNING" ? 1.5 : 0.8;
@@ -179,15 +236,15 @@ function Robot({ phase, robotZone }: { phase: string; robotZone: number | null }
         <sphereGeometry args={[0.14, 12, 8]} />
         <meshStandardMaterial color={bodyColor} emissive={emissive} emissiveIntensity={0.8} roughness={0.1} metalness={0.6} />
       </mesh>
-      {/* Drive wheels/skids */}
-      {[-0.32, 0.32].map((x) => (
-        [-0.3, 0.3].map((z) => (
+      {/* Drive wheels */}
+      {([-0.32, 0.32] as number[]).map((x) =>
+        ([-0.3, 0.3] as number[]).map((z) => (
           <mesh key={`${x}-${z}`} position={[x, -0.2, z]}>
             <sphereGeometry args={[0.08, 8, 6]} />
             <meshStandardMaterial color="#374151" metalness={0.9} roughness={0.2} />
           </mesh>
         ))
-      ))}
+      )}
       {/* Glow light */}
       <pointLight ref={lightRef} color={lightColor} intensity={2} distance={4} decay={2} />
     </group>
@@ -195,39 +252,48 @@ function Robot({ phase, robotZone }: { phase: string; robotZone: number | null }
 }
 
 // ─── Animated scanning beam ────────────────────────────────────────────────────
-function ScanBeam({ robotZone, phase }: { robotZone: number | null; phase: string }) {
+function ScanBeam({
+  phase, shared,
+}: {
+  phase: string;
+  shared: React.MutableRefObject<Shared>;
+}) {
   const meshRef = useRef<THREE.Mesh>(null!);
 
   useFrame((state) => {
     if (!meshRef.current) return;
     meshRef.current.visible = phase === "SCANNING";
     if (phase === "SCANNING") {
+      // Follow robot Y continuously
+      meshRef.current.position.y = shared.current.robotY;
       meshRef.current.rotation.y = state.clock.elapsedTime * 2.5;
       const mat = meshRef.current.material as THREE.MeshStandardMaterial;
       mat.opacity = 0.15 + Math.sin(state.clock.elapsedTime * 5) * 0.08;
     }
   });
 
-  const yPos = robotZone !== null ? zoneY(robotZone) : 0;
-
   return (
-    <mesh ref={meshRef} position={[0, yPos, 0]} visible={phase === "SCANNING"}>
+    <mesh ref={meshRef} position={[0, 4.5, 0]} visible={phase === "SCANNING"}>
       <cylinderGeometry args={[0, 1.35, 0.6, 6, 1, true]} />
       <meshStandardMaterial color="#3b82f6" transparent opacity={0.18} side={THREE.DoubleSide} depthWrite={false} />
     </mesh>
   );
 }
 
-// ─── Camera rig ────────────────────────────────────────────────────────────────
-function CameraRig({ phase, robotZone }: { phase: string; robotZone: number | null }) {
+// ─── Camera follow rig ────────────────────────────────────────────────────────
+function CameraRig({
+  shared,
+}: {
+  shared: React.MutableRefObject<Shared>;
+}) {
   const { camera } = useThree();
-  const targetY = getRobotTargetY(phase, robotZone);
 
   useFrame((_, delta) => {
-    const camTargetY = targetY + 1.8;
+    const targetY = shared.current.robotY;
+    const camY = targetY + 1.8;
     const s = Math.min(delta * 1.8, 0.12);
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, 5, s);
-    camera.position.y = THREE.MathUtils.lerp(camera.position.y, camTargetY, s);
+    camera.position.y = THREE.MathUtils.lerp(camera.position.y, camY, s);
     camera.position.z = THREE.MathUtils.lerp(camera.position.z, 9, s);
     camera.lookAt(0, targetY - 0.5, 0);
   });
@@ -239,43 +305,32 @@ function CameraRig({ phase, robotZone }: { phase: string; robotZone: number | nu
 function Column() {
   return (
     <>
-      {/* Outer shell — open cylinder */}
       <mesh>
         <cylinderGeometry args={[1.5, 1.5, 10, 48, 1, true]} />
         <meshStandardMaterial color="#374151" transparent opacity={0.12} side={THREE.DoubleSide} roughness={0.8} metalness={0.5} depthWrite={false} />
       </mesh>
-
-      {/* Top flange */}
       <mesh position={[0, 5.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[1.38, 1.65, 40]} />
         <meshStandardMaterial color="#4b5563" metalness={0.8} roughness={0.3} />
       </mesh>
-      {/* Bottom flange */}
       <mesh position={[0, -5.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[1.38, 1.65, 40]} />
         <meshStandardMaterial color="#4b5563" metalness={0.8} roughness={0.3} />
       </mesh>
-
-      {/* Zone separator rings */}
       {Array.from({ length: 9 }).map((_, i) => (
         <mesh key={i} position={[0, 4.0 - i * 1.0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[1.37, 1.52, 40]} />
           <meshStandardMaterial color="#1f2937" metalness={0.6} roughness={0.5} />
         </mesh>
       ))}
-
-      {/* Inlet pipe (top) */}
       <mesh position={[0, 6.25, 0]}>
         <cylinderGeometry args={[0.28, 0.28, 2.5, 16]} />
         <meshStandardMaterial color="#374151" metalness={0.9} roughness={0.2} />
       </mesh>
-      {/* Outlet pipe (bottom) */}
       <mesh position={[0, -6.25, 0]}>
         <cylinderGeometry args={[0.28, 0.28, 2.5, 16]} />
         <meshStandardMaterial color="#374151" metalness={0.9} roughness={0.2} />
       </mesh>
-
-      {/* Pipe flanges */}
       <mesh position={[0, 7.4, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.28, 0.55, 20]} />
         <meshStandardMaterial color="#4b5563" metalness={0.8} roughness={0.3} />
@@ -288,12 +343,22 @@ function Column() {
   );
 }
 
-// ─── Main exported component ───────────────────────────────────────────────────
-export default function ColumnScene3D({ zones, phase, robotZone, pressureBar }: Props) {
+// ─── Main export ──────────────────────────────────────────────────────────────
+interface Props {
+  zones: ZoneData[];
+  phase: string;
+  robotZone: number | null;
+  pressureBar?: number;
+  elapsedMs: number;
+}
+
+export default function ColumnScene3D({ zones, phase, robotZone, elapsedMs }: Props) {
+  // Shared mutable ref read by every useFrame inside the Canvas.
+  // Written once per frame by SceneController; zero extra renders.
+  const shared = useRef<Shared>({ robotY: 7.0 });
+
   const defaultZones: ZoneData[] = Array.from({ length: 10 }, (_, i) => ({
-    zoneNumber: i + 1,
-    foulingLevel: 0,
-    status: "PENDING",
+    zoneNumber: i + 1, foulingLevel: 0, status: "PENDING",
   }));
   const displayZones = zones.length === 10 ? zones : defaultZones;
 
@@ -310,32 +375,31 @@ export default function ColumnScene3D({ zones, phase, robotZone, pressureBar }: 
       <pointLight position={[-6, 0, 6]} intensity={0.6} color="#1e3a5f" />
       <pointLight position={[6, 0, -6]} intensity={0.4} color="#0f2027" />
 
-      {/* Column */}
+      {/* Computes shared.robotY every frame from live elapsed time */}
+      <SceneController
+        phase={phase}
+        robotZone={robotZone}
+        elapsedMs={elapsedMs}
+        shared={shared}
+      />
+
       <Column />
 
-      {/* Zone segments */}
       {displayZones.map((zone, i) => (
         <ZoneSegment key={zone.zoneNumber} zone={zone} index={i} />
       ))}
 
-      {/* Effects */}
-      <ScanBeam robotZone={robotZone} phase={phase} />
-      <HydrojetSpray robotZone={robotZone} phase={phase} />
+      {/* Effects track shared.robotY — no zone snapping */}
+      <ScanBeam phase={phase} shared={shared} />
+      <HydrojetSpray phase={phase} shared={shared} />
 
-      {/* Robot */}
-      <Robot phase={phase} robotZone={robotZone} />
+      {/* Robot reads shared.robotY; direct-sets Y during scanning */}
+      <Robot phase={phase} shared={shared} />
 
-      {/* Camera follow rig */}
-      <CameraRig phase={phase} robotZone={robotZone} />
+      {/* Camera follows shared.robotY with smooth lag */}
+      <CameraRig shared={shared} />
 
-      {/* Manual orbit override */}
-      <OrbitControls
-        enableDamping
-        dampingFactor={0.06}
-        minDistance={5}
-        maxDistance={22}
-        enablePan={false}
-      />
+      <OrbitControls enableDamping dampingFactor={0.06} minDistance={5} maxDistance={22} enablePan={false} />
     </Canvas>
   );
 }
